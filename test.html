@@ -1,0 +1,400 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>OmeTV 本地模拟测试沙盒 (Mock OmeTV Playground)</title>
+    <link rel="stylesheet" href="style.css">
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+        body {
+            background-color: #121214;
+            color: #ffffff;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+
+        /* 顶部模拟导航栏 */
+        header {
+            height: 52px;
+            background: #1c1c1f;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 0 20px;
+            border-bottom: 1px solid #2c2c30;
+        }
+        .logo {
+            font-weight: 800;
+            font-size: 20px;
+            color: #ff2d55;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        .sandbox-badge {
+            background: rgba(255, 204, 0, 0.2);
+            color: #ffcc00;
+            border: 1px solid #ffcc00;
+            font-size: 11px;
+            padding: 2px 8px;
+            border-radius: 12px;
+            font-weight: 600;
+        }
+        .country-selector {
+            background: #2a2a2e;
+            padding: 6px 12px;
+            border-radius: 8px;
+            font-size: 13px;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        /* 主体布局 */
+        main {
+            flex: 1;
+            display: flex;
+            padding: 16px;
+            gap: 16px;
+            max-width: 1300px;
+            margin: 0 auto;
+            width: 100%;
+        }
+
+        /* 视频区域 */
+        .video-container {
+            flex: 2;
+            display: grid;
+            grid-template-rows: 1fr 1fr;
+            gap: 14px;
+        }
+        .video-box {
+            background: #1e1e24;
+            border-radius: 14px;
+            overflow: hidden;
+            position: relative;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border: 1px solid #2d2d35;
+        }
+        .video-box video {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+        .video-placeholder {
+            text-align: center;
+            color: #71717a;
+        }
+        .video-avatar {
+            width: 80px;
+            height: 80px;
+            border-radius: 50%;
+            background: #27272a;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 36px;
+            margin: 0 auto 10px;
+        }
+        .video-label {
+            position: absolute;
+            bottom: 12px;
+            left: 12px;
+            background: rgba(0, 0, 0, 0.6);
+            padding: 4px 10px;
+            border-radius: 6px;
+            font-size: 12px;
+            color: #e4e4e7;
+        }
+
+        /* 控制按钮 */
+        .controls {
+            position: absolute;
+            bottom: 16px;
+            right: 16px;
+            display: flex;
+            gap: 10px;
+        }
+        .btn {
+            border: none;
+            padding: 10px 22px;
+            border-radius: 10px;
+            font-weight: 600;
+            font-size: 14px;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+        .btn-next {
+            background: #34c759;
+            color: white;
+        }
+        .btn-next:hover {
+            background: #2db34e;
+        }
+        .btn-stop {
+            background: #ff3b30;
+            color: white;
+        }
+
+        /* 聊天区域 */
+        .chat-container {
+            flex: 1.1;
+            background: #1c1c1f;
+            border-radius: 14px;
+            display: flex;
+            flex-direction: column;
+            border: 1px solid #2d2d35;
+            overflow: hidden;
+        }
+        .chat-header {
+            padding: 14px 16px;
+            border-bottom: 1px solid #2c2c32;
+            font-weight: 600;
+            font-size: 14px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .bot-trigger-btn {
+            background: #3b82f6;
+            color: white;
+            border: none;
+            font-size: 11px;
+            padding: 4px 10px;
+            border-radius: 6px;
+            cursor: pointer;
+        }
+        .bot-trigger-btn:hover {
+            background: #2563eb;
+        }
+
+        .chat-messages {
+            flex: 1;
+            padding: 16px;
+            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+        .message-bubble {
+            max-width: 85%;
+            padding: 10px 14px;
+            border-radius: 12px;
+            font-size: 14px;
+            line-height: 1.45;
+            word-break: break-word;
+        }
+        .message-bubble.stranger {
+            background: #2d2d35;
+            align-self: flex-start;
+            border-bottom-left-radius: 2px;
+        }
+        .message-bubble.you {
+            background: #ff2d55;
+            align-self: flex-end;
+            border-bottom-right-radius: 2px;
+        }
+        .msg-sender {
+            font-size: 11px;
+            opacity: 0.6;
+            margin-bottom: 3px;
+        }
+
+        .chat-input-bar {
+            padding: 14px;
+            background: #161618;
+            border-top: 1px solid #2c2c32;
+            display: flex;
+            gap: 10px;
+        }
+        .chat-input {
+            flex: 1;
+            background: #25252a;
+            border: 1px solid #383840;
+            border-radius: 10px;
+            padding: 12px 14px;
+            color: #ffffff;
+            font-size: 14px;
+            outline: none;
+        }
+        .chat-input:focus {
+            border-color: #ff2d55;
+        }
+        .chat-send-btn {
+            background: #ff2d55;
+            border: none;
+            color: white;
+            padding: 0 18px;
+            border-radius: 10px;
+            cursor: pointer;
+            font-weight: 600;
+        }
+
+        /* 测试引导条 */
+        .tutorial-bar {
+            background: #1e1b4b;
+            border: 1px solid #4338ca;
+            padding: 10px 18px;
+            font-size: 13px;
+            color: #c7d2fe;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+        }
+    </style>
+</head>
+<body>
+
+    <header>
+        <div class="logo">
+            <span>OmeTV</span>
+            <span class="sandbox-badge">🛠️ 本地模拟测试沙盒 (无真人 / 零风险)</span>
+        </div>
+        <div class="country-selector">
+            <span>🇯🇵</span>
+            <span>Japan (日本区模拟)</span>
+        </div>
+    </header>
+
+    <div class="tutorial-bar">
+        <span>💡 <b>测试指南</b>：无需联网连真人！在右侧输入框输入任意<b>中文</b>后按 <b>Enter</b>，查看是否自动转为日文发送；点击右上角【让模拟日本网友发话】测试接收翻译！</span>
+    </div>
+
+    <main>
+        <!-- 视频区域 -->
+        <div class="video-container">
+            <!-- 对方画面 -->
+            <div class="video-box" id="stranger-box">
+                <video autoplay loop muted playsinline style="display:none;"></video>
+                <div class="video-placeholder">
+                    <div class="video-avatar">🇯🇵</div>
+                    <p style="font-weight: 600; font-size: 15px;">模拟日本网友 (Kenji, 21岁)</p>
+                    <p style="font-size: 12px; margin-top: 4px;">在线中 (Tokyo, Japan)</p>
+                </div>
+                <div class="video-label">Stranger (相手)</div>
+                <div class="controls">
+                    <button class="btn btn-next" id="mock-next-btn">Next (次へ)</button>
+                </div>
+            </div>
+
+            <!-- 本人画面 -->
+            <div class="video-box" id="my-box">
+                <video autoplay loop muted playsinline style="display:none;"></video>
+                <div class="video-placeholder">
+                    <div class="video-avatar">👤</div>
+                    <p style="font-weight: 600; font-size: 15px;">你的本地摄像头画面</p>
+                    <p style="font-size: 12px; margin-top: 4px;">插件已在左上角自动挂载【日本語勉強中】状态</p>
+                </div>
+                <div class="video-label">You (自分)</div>
+            </div>
+        </div>
+
+        <!-- 聊天区域 -->
+        <div class="chat-container">
+            <div class="chat-header">
+                <span>💬 1v1 模拟文字聊天</span>
+                <button class="bot-trigger-btn" id="simulate-bot-msg">🤖 让模拟日本网友发一条日文</button>
+            </div>
+
+            <div class="chat-messages" id="messages-list">
+                <div class="message-bubble stranger">
+                    <div class="msg-sender">Stranger</div>
+                    <div>こんにちは！よろしくお願いします！🇯🇵</div>
+                </div>
+            </div>
+
+            <div class="chat-input-bar">
+                <input type="text" class="chat-input" id="chat-input" placeholder="输入中文按回车测试自动翻译（例如：很高兴认识你）..." />
+                <button class="chat-send-btn" id="chat-send-btn">发送</button>
+            </div>
+        </div>
+    </main>
+
+    <!-- 模拟机器人交互逻辑 -->
+    <script>
+        const botPhrases = [
+            "はじめまして！どこからですか？",
+            "日本語上手ですね！どれくらい勉強してますか？",
+            "日本のアニメは何か見てますか？私は呪術廻戦が好きです！",
+            "今日は東京は雨が降ってますよ。そっちはどうですか？",
+            "おすすめの日本食はラーメンです！食べたことありますか？"
+        ];
+        let botIndex = 0;
+
+        const messagesList = document.getElementById('messages-list');
+        const botBtn = document.getElementById('simulate-bot-msg');
+        const nextBtn = document.getElementById('mock-next-btn');
+
+        // 模拟机器人发言
+        botBtn.onclick = () => {
+            const text = botPhrases[botIndex % botPhrases.length];
+            botIndex++;
+
+            const bubble = document.createElement('div');
+            bubble.className = 'message-bubble stranger';
+            bubble.innerHTML = `
+                <div class="msg-sender">Stranger</div>
+                <div>${text}</div>
+            `;
+            messagesList.appendChild(bubble);
+            messagesList.scrollTop = messagesList.scrollHeight;
+        };
+
+        // 模拟 Next 切人
+        nextBtn.onclick = () => {
+            messagesList.innerHTML = `
+                <div style="text-align: center; font-size: 12px; color: #71717a; padding: 10px;">
+                    --- 已匹配到新的日本网友 ---
+                </div>
+                <div class="message-bubble stranger">
+                    <div class="msg-sender">Stranger</div>
+                    <div>ヤッホー！何してるの？</div>
+                </div>
+            `;
+        };
+
+        // 模拟用户发送消息进聊天框
+        function handleUserSend() {
+            const input = document.getElementById('chat-input');
+            const val = input.value.trim();
+            if (!val) return;
+
+            const bubble = document.createElement('div');
+            bubble.className = 'message-bubble you';
+            bubble.innerHTML = `
+                <div class="msg-sender" style="text-align: right;">You</div>
+                <div>${val}</div>
+            `;
+            messagesList.appendChild(bubble);
+            messagesList.scrollTop = messagesList.scrollHeight;
+            input.value = '';
+
+            // 触发附加来源徽章
+            if (typeof attachEngineBadgeToSentBubble === 'function') {
+                setTimeout(attachEngineBadgeToSentBubble, 80);
+            }
+        }
+
+        document.getElementById('chat-send-btn').onclick = handleUserSend;
+        document.getElementById('chat-input').addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                // 等待 content.js 拦截翻译处理后再上屏
+                setTimeout(handleUserSend, 60);
+            }
+        });
+    </script>
+
+    <!-- 直接注入扩展核心脚本，实现 100% 同款行为 -->
+    <script src="content.js"></script>
+</body>
+</html>

@@ -1,0 +1,37 @@
+{
+  "manifest_version": 3,
+  "name": "OmeTV 日语交流与实时翻译助手",
+  "version": "1.0.0",
+  "description": "专为 OmeTV 打造的日语交流辅助工具：输入中文自动翻日文、对方日文消息自动译中文、一键破冰常用语及快捷切人。",
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "host_permissions": [
+    "https://ome.tv/*",
+    "https://*.ome.tv/*",
+    "https://translate.googleapis.com/*",
+    "https://api-free.deepl.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://ome.tv/*",
+        "https://*.ome.tv/*"
+      ],
+      "js": ["content.js"],
+      "css": ["style.css"],
+      "run_at": "document_end"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["test.html", "style.css", "content.js", "icons/*"],
+      "matches": ["<all_urls>"]
+    }
+  ]
+}
