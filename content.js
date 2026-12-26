@@ -3,13 +3,59 @@
 
     console.log('[OmeTV Assistant Extension] 扩展已成功注入...');
 
+    const CHAT_INPUT_SELECTOR = 'textarea, input[type="text"], input:not([type])';
+    const hasExtensionStorage = typeof chrome !== 'undefined' && !!(chrome.storage && chrome.storage.local);
+    const GLOBAL_SKIP_SELECTOR = '#ometv-assistant-panel, .oa-video-tag, .oa-translated-msg, .oa-engine-badge, .oa-toast';
+
+    function escapeHtml(value) {
+        return String(value == null ? '' : value)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    function legacyLocalGet(key) {
+        try { return localStorage.getItem(key) || ''; } catch (e) { return ''; }
+    }
+
+    function storageGet(keys) {
+        return new Promise((resolve) => {
+            if (hasExtensionStorage) {
+                chrome.storage.local.get(keys, (res) => resolve(res || {}));
+            } else {
+                const res = {};
+                keys.forEach((key) => {
+                    const value = legacyLocalGet(key);
+                    if (value) res[key] = value;
+                });
+                resolve(res);
+            }
+        });
+    }
+
+    function storageSet(values) {
+        if (hasExtensionStorage) {
+            chrome.storage.local.set(values);
+        } else {
+            Object.keys(values).forEach((key) => {
+                try { localStorage.setItem(key, values[key]); } catch (e) {}
+            });
+        }
+    }
+
+    function isEditableTarget(el) {
+        return !!el && (el.isContentEditable || (el.matches && el.matches('textarea, input, select, [contenteditable="true"]')));
+    }
+
     // 状态控制
     const state = {
         autoTranslateSend: true,    // 中文输入自动翻成日文发送
         autoTranslateRecv: true,    // 收到消息自动翻译成中文
         isTranslating: false,
-        engine: localStorage.getItem('oa_engine') || 'deepl', // 默认启用 DeepL 引擎
-        deeplKey: localStorage.getItem('oa_deepl_key') || '',
+        engine: legacyLocalGet('oa_engine') || 'deepl', // 默认启用 DeepL 引擎
+        deeplKey: legacyLocalGet('oa_deepl_key') || '',
         lastSentInfo: null // 记录最后一次发送的翻译信息: { original, translated, engine }
     };
 
@@ -73,25 +119,18 @@
         return data.translations[0].text;
     }
 
-    // Google Translate 公共接口
+    // Google Translate 公共接口（失败时抛出异常，绝不返回伪造译文发送给对方）
     async function translateWithGoogle(text, from = 'auto', to = 'ja') {
         const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${from}&tl=${to}&dt=t&q=${encodeURIComponent(text)}`;
-        try {
-            const res = await fetch(url);
-            const data = await res.json();
-            let result = '';
-            if (data && data[0]) {
-                data[0].forEach(item => { if (item[0]) result += item[0]; });
-            }
-            return result || text;
-        } catch (e) {
-            console.warn('[OmeTV Assistant] 翻译网络请求受限或离线，启用沙盒兜底转换:', e);
-            if (to === 'ja') {
-                return `[日文自动翻译] ${text} です！🇯🇵`;
-            } else {
-                return `[中文自动释义] 收到: "${text}"`;
-            }
+        const res = await fetch(url);
+        if (!res.ok) throw new Error(`Google 翻译 HTTP ${res.status}`);
+        const data = await res.json();
+        let result = '';
+        if (data && data[0]) {
+            data[0].forEach(item => { if (item[0]) result += item[0]; });
         }
+        if (!result) throw new Error('Google 翻译返回为空');
+        return result;
     }
 
     // 综合调度器 (支持自动回退并返回引擎信息)
@@ -165,8 +204,8 @@
                             <option value="deepl" ${state.engine === 'deepl' ? 'selected' : ''}>DeepL (极地道)</option>
                         </select>
                     </div>
-                    <div id="oa-deepl-config" style="display: ${state.engine === 'deepl' ? 'block' : 'none'};">
-                        <input type="password" id="oa-deepl-input" value="${state.deeplKey}" placeholder="在此粘贴你的 DeepL Key (:fx)" style="width: 100%; box-sizing: border-box; background: #1c1c20; border: 1px solid #555; color: #fff; padding: 4px 6px; border-radius: 4px; font-size: 11px; outline: none;" />
+                    <div id="oa-deepl-config" style="display: none;">
+                        <input type="password" id="oa-deepl-input" value="" placeholder="在此粘贴你的 DeepL Key (:fx)" autocomplete="off" style="width: 100%; box-sizing: border-box; background: #1c1c20; border: 1px solid #555; color: #fff; padding: 4px 6px; border-radius: 4px; font-size: 11px; outline: none;" />
                     </div>
                 </div>
             </div>
@@ -215,16 +254,18 @@
         const deeplConfig = panel.querySelector('#oa-deepl-config');
         const deeplInput = panel.querySelector('#oa-deepl-input');
 
+        syncSettingsUI();
+
         engineSelect.onchange = (e) => {
             state.engine = e.target.value;
-            localStorage.setItem('oa_engine', state.engine);
+            storageSet({ oa_engine: state.engine });
             deeplConfig.style.display = state.engine === 'deepl' ? 'block' : 'none';
             showToast(`已切换为 ${state.engine === 'deepl' ? 'DeepL' : 'Google'} 引擎`);
         };
 
         deeplInput.oninput = (e) => {
             state.deeplKey = e.target.value.trim();
-            localStorage.setItem('oa_deepl_key', state.deeplKey);
+            storageSet({ oa_deepl_key: state.deeplKey });
         };
 
         // 一键发送常用语
@@ -235,6 +276,57 @@
                 sendMessage(phrase);
             };
         });
+    }
+
+    function syncSettingsUI() {
+        const engineSelect = document.getElementById('oa-engine-select');
+        const deeplConfig = document.getElementById('oa-deepl-config');
+        const deeplInput = document.getElementById('oa-deepl-input');
+        if (engineSelect) engineSelect.value = state.engine;
+        if (deeplConfig) deeplConfig.style.display = state.engine === 'deepl' ? 'block' : 'none';
+        if (deeplInput) deeplInput.value = state.deeplKey;
+    }
+
+    async function loadPersistedSettings() {
+        const stored = await storageGet(['oa_engine', 'oa_deepl_key']);
+        let engine = stored.oa_engine || '';
+        let deeplKey = stored.oa_deepl_key || '';
+
+        if (hasExtensionStorage) {
+            // 旧版把 DeepL Key 存在网页 localStorage（页面脚本可读），迁移到扩展私有存储
+            const legacyEngine = legacyLocalGet('oa_engine');
+            const legacyKey = legacyLocalGet('oa_deepl_key');
+            const toSet = {};
+            if (!engine && legacyEngine) { engine = legacyEngine; toSet.oa_engine = legacyEngine; }
+            if (!deeplKey && legacyKey) { deeplKey = legacyKey; toSet.oa_deepl_key = legacyKey; }
+            if (Object.keys(toSet).length > 0) storageSet(toSet);
+            if (legacyEngine || legacyKey) {
+                try {
+                    localStorage.removeItem('oa_engine');
+                    localStorage.removeItem('oa_deepl_key');
+                } catch (e) {}
+            }
+        }
+
+        if (engine === 'google' || engine === 'deepl') state.engine = engine;
+        if (typeof deeplKey === 'string') state.deeplKey = deeplKey;
+        syncSettingsUI();
+    }
+
+    function findSendButton() {
+        return document.querySelector('#chat-send-btn, button[type="submit"], .chat__send, [class*="send-btn" i], [class*="send_btn" i], [class*="button_send" i]');
+    }
+
+    function submitInput(inputEl, expectedText) {
+        const enterDown = new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true });
+        inputEl.dispatchEvent(enterDown);
+
+        // 若站点没有响应回车，再兜底点击发送按钮；已发送/清空时绝不重复点击
+        setTimeout(() => {
+            if (inputEl.value.trim() !== expectedText.trim()) return;
+            const sendBtn = findSendButton();
+            if (sendBtn) sendBtn.click();
+        }, 90);
     }
 
     // 给自己刚发出的消息气泡附加极简翻译来源徽章
@@ -249,14 +341,14 @@
             const badge = document.createElement('div');
             badge.className = 'oa-engine-badge';
             badge.innerHTML = `
-                <span class="oa-engine-pill">${info.engine}</span>
-                <span class="oa-original-text">原: ${info.original}</span>
+                <span class="oa-engine-pill">${escapeHtml(info.engine)}</span>
+                <span class="oa-original-text">原: ${escapeHtml(info.original)}</span>
             `;
             lastBubble.appendChild(badge);
         }
     }
     function sendMessage(text) {
-        const inputEl = document.querySelector('textarea, input[type="text"]');
+        const inputEl = document.querySelector(CHAT_INPUT_SELECTOR);
         if (!inputEl) {
             console.warn('[OmeTV Assistant] 未找到聊天输入框');
             return;
@@ -266,22 +358,15 @@
         inputEl.value = text;
         inputEl.dispatchEvent(new Event('input', { bubbles: true }));
         inputEl.dispatchEvent(new Event('change', { bubbles: true }));
-
-        const enterDown = new KeyboardEvent('keydown', { key: 'Enter', keyCode: 13, which: 13, bubbles: true });
-        inputEl.dispatchEvent(enterDown);
-
-        setTimeout(() => {
-            const sendBtn = document.querySelector('button[type="submit"], .chat__send, [class*="send" i], [class*="button_send" i]');
-            if (sendBtn) sendBtn.click();
-        }, 80);
+        submitInput(inputEl, text);
     }
 
     // 拦截聊天输入框的键盘事件（中文转日文）
     function setupInputInterceptor() {
         document.addEventListener('keydown', async (e) => {
             const target = e.target;
-            if (!target || !target.matches('textarea, input[type="text"]')) return;
-            if (e.key !== 'Enter' || e.shiftKey || state.isTranslating) return;
+            if (!target || !target.matches(CHAT_INPUT_SELECTOR)) return;
+            if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229 || state.isTranslating) return;
             if (!state.autoTranslateSend) return;
 
             const originalText = target.value.trim();
@@ -304,18 +389,17 @@
                     engine: meta.engine
                 };
 
+                target.disabled = false;
                 target.value = meta.text;
                 target.dispatchEvent(new Event('input', { bubbles: true }));
                 target.dispatchEvent(new Event('change', { bubbles: true }));
-
-                const enterDown = new KeyboardEvent('keydown', { key: 'Enter', keyCode: 13, which: 13, bubbles: true });
-                target.dispatchEvent(enterDown);
-
-                const sendBtn = document.querySelector('button[type="submit"], .chat__send, [class*="send" i], [class*="button_send" i]');
-                if (sendBtn) sendBtn.click();
+                submitInput(target, meta.text);
 
                 // 短暂延时后，在页面上自己刚发出的消息气泡旁打上小标签
                 setTimeout(attachEngineBadgeToSentBubble, 120);
+            } catch (err) {
+                console.warn('[OmeTV Assistant] 翻译失败，保留原文未发送:', err);
+                showToast('⚠️ 翻译失败，请检查网络或切换翻译引擎');
             } finally {
                 target.disabled = false;
                 target.placeholder = prevPlaceholder;
@@ -334,12 +418,11 @@
                 for (const node of mutation.addedNodes) {
                     if (node.nodeType !== Node.ELEMENT_NODE) continue;
 
-                    // 过滤自身插件、过滤翻译标签、必须严格排除自己发出的消息
-                    if (node.closest('#ometv-assistant-panel') || 
-                        node.classList?.contains('oa-translated-msg') ||
-                        node.classList?.contains('oa-engine-badge') ||
+                    // 过滤自身插件、翻译标签与状态贴纸，必须严格排除自己发出的消息
+                    if (node.closest(GLOBAL_SKIP_SELECTOR) ||
                         node.classList?.contains('you') ||
-                        node.closest('.you, [class*="my" i], [class*="outgoing" i]')) {
+                        node.closest('.you, [class*="outgoing" i]') ||
+                        node.querySelector('.oa-translated-msg')) {
                         continue;
                     }
 
@@ -353,17 +436,24 @@
 
                     node.dataset.oaTranslated = 'true';
 
-                    // 异步调用翻译成中文并使用极简现代结构呈现
+                    // 异步调用翻译成中文并使用极简现代结构呈现（textContent 防注入）
                     translateTextWithMeta(text, 'auto', 'zh-CN').then((res) => {
                         if (res && res.text && res.text !== text) {
                             const sub = document.createElement('div');
                             sub.className = 'oa-translated-msg';
-                            sub.innerHTML = `
-                                <span class="oa-trans-label">${res.engine}</span>
-                                <span class="oa-trans-content">${res.text}</span>
-                            `;
+                            const label = document.createElement('span');
+                            label.className = 'oa-trans-label';
+                            label.textContent = res.engine;
+                            const content = document.createElement('span');
+                            content.className = 'oa-trans-content';
+                            content.textContent = res.text;
+                            sub.appendChild(label);
+                            sub.appendChild(content);
                             node.appendChild(sub);
                         }
+                    }).catch((err) => {
+                        delete node.dataset.oaTranslated;
+                        console.warn('[OmeTV Assistant] 接收消息翻译失败:', err);
                     });
                 }
             }
@@ -375,32 +465,32 @@
     // 快捷键支持 (适配 Mac 系统)
     function setupShortcuts() {
         window.addEventListener('keydown', (e) => {
-            const isTyping = e.target && e.target.matches('textarea, input[type="text"]');
+            const isTyping = isEditableTarget(e.target);
 
-            // 适配 Mac:
-            // 1. 方向键右键 → (单手一键切人，不在打字框时有效，最顺手)
-            // 2. Option + N 或 Cmd + N (使用 e.code === 'KeyN' 彻底解决 Mac 输入法 Dead key 问题)
-            const isMacNext = 
-                (!isTyping && (e.key === 'ArrowRight' || e.code === 'ArrowRight')) ||
-                (e.altKey && (e.code === 'KeyN' || e.key === 'n' || e.key === 'N' || e.key === 'Dead')) ||
-                (e.metaKey && e.code === 'KeyN');
+            // 1. 方向键右键 → (不在输入框且无修饰键时切人)
+            // 2. Option + N (使用 e.code === 'KeyN' 兼容 Mac 输入法)，
+            //    不再占用 Cmd + N（Chrome 新建窗口快捷键）
+            const isMacNext =
+                (!isTyping && !e.metaKey && !e.ctrlKey && !e.altKey && (e.key === 'ArrowRight' || e.code === 'ArrowRight')) ||
+                (e.altKey && !e.metaKey && !e.ctrlKey && (e.code === 'KeyN' || e.key === 'n' || e.key === 'N' || e.key === 'Dead'));
 
-            if (isMacNext) {
+            if (!isMacNext) return;
+
+            // 优先查找测试页和真实 OmeTV 的 Next 按钮，避免误点其他类型按钮
+            let nextBtn = document.querySelector('#mock-next-btn');
+            if (!nextBtn) {
+                nextBtn = Array.from(document.querySelectorAll('button, [role="button"]')).find(b => {
+                    const t = (b.innerText || b.textContent || '').toLowerCase();
+                    return t.includes('next') || t.includes('次へ') || t.includes('skip');
+                });
+            }
+
+            if (nextBtn) {
                 e.preventDefault();
                 e.stopPropagation();
-
-                // 优先查找测试页和真实 OmeTV 的 Next 按钮
-                const nextBtn = document.querySelector('#mock-next-btn, [class*="next" i], button[type="button"]') ||
-                    Array.from(document.querySelectorAll('button, [role="button"], div[class*="button"]')).find(b => {
-                        const t = (b.innerText || b.textContent || '').toLowerCase();
-                        return t.includes('next') || t.includes('次へ') || t.includes('skip');
-                    });
-
-                if (nextBtn) {
-                    nextBtn.click();
-                    showToast('⏭️ 已触发切人 (Next)');
-                    console.log('[OmeTV Assistant] 快捷键触发 Next 成功');
-                }
+                nextBtn.click();
+                showToast('⏭️ 已触发切人 (Next)');
+                console.log('[OmeTV Assistant] 快捷键触发 Next 成功');
             }
         }, true);
     }
@@ -456,6 +546,7 @@
     // 启动
     function init() {
         createUI();
+        loadPersistedSettings();
         setupInputInterceptor();
         setupMessageObserver();
         setupShortcuts();

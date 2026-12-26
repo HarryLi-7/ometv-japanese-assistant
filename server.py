@@ -6,7 +6,7 @@ import os
 import subprocess
 
 PORT = 8080
-DIRECTORY = "/Users/harry/Documents/antigravity/测试/ometv-extension"
+DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 
 def get_keychain_key():
     try:
@@ -29,8 +29,12 @@ class MockServerHandler(http.server.SimpleHTTPRequestHandler):
                 target_lang = req_json.get('target_lang', 'JA')
                 api_key = req_json.get('key') or get_keychain_key()
 
-                # 本地转发给 DeepL 官方端点
-                deepl_url = 'https://api-free.deepl.com/v2/translate'
+                # 本地转发给 DeepL 官方端点（免费版 :fx 走 api-free，付费版走 api）
+                deepl_url = (
+                    'https://api-free.deepl.com/v2/translate'
+                    if str(api_key).strip().endswith(':fx')
+                    else 'https://api.deepl.com/v2/translate'
+                )
                 payload = json.dumps({
                     'text': [text],
                     'target_lang': target_lang.upper()
